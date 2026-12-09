@@ -34,10 +34,8 @@ from zerver.lib.event_types import TopicLink
 from zerver.lib.exceptions import (
     JsonableError,
     MessageMoveError,
-    MessagesNotAllowedInEmptyTopicError,
     PreviousMessageContentMismatchedError,
     StreamWildcardMentionNotAllowedError,
-    TopicsNotAllowedError,
     TopicWildcardMentionNotAllowedError,
 )
 from zerver.lib.internal_event_types import InternalDeleteMessageEvent, InternalUpdateMessageEvent
@@ -73,6 +71,7 @@ from zerver.lib.streams import (
     can_resolve_topics,
     check_for_can_create_topic_group_violation,
     check_stream_access_based_on_can_send_message_group,
+    check_topic_allowed_by_topics_policy,
     get_stream_topics_policy,
     notify_stream_is_recently_active_update,
     user_has_content_access,
@@ -124,7 +123,6 @@ from zerver.models import (
     UserTopic,
 )
 from zerver.models.groups import get_realm_system_groups_name_dict
-from zerver.models.streams import StreamTopicsPolicyEnum
 from zerver.models.users import ResolvedTopicNoticeAutoReadPolicyEnum, get_system_bot
 from zerver.tornado.django_api import send_event_on_commit
 
@@ -1858,17 +1856,14 @@ def build_message_edit_request(
         is_stream_edited = True
 
     topics_policy = get_stream_topics_policy(message.realm, target_stream)
-    empty_topic_display_name = get_topic_display_name("", user_profile.default_language)
-    target_topic_empty = target_topic_name in ("(no topic)", "")
-    if (
-        target_topic_empty
-        and (is_topic_edited or is_stream_edited)
-        and topics_policy == StreamTopicsPolicyEnum.disable_empty_topic.value
-    ):
-        raise MessagesNotAllowedInEmptyTopicError(empty_topic_display_name)
-
-    if topics_policy == StreamTopicsPolicyEnum.empty_topic_only.value and not target_topic_empty:
-        raise TopicsNotAllowedError(empty_topic_display_name)
+    check_topic_allowed_by_topics_policy(
+        topics_policy,
+        target_topic_name,
+        empty_topic_display_name=get_topic_display_name("", user_profile.default_language),
+        legacy_no_topic_is_empty=True,
+        reject_empty_only_if_topic_or_channel_changed=True,
+        topic_or_channel_changed=is_topic_edited or is_stream_edited,
+    )
 
     return StreamMessageEditRequest(
         is_content_edited=is_content_edited,

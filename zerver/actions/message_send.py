@@ -37,11 +37,9 @@ from zerver.lib.exceptions import (
     DirectMessagePermissionError,
     JsonableError,
     MarkdownRenderingError,
-    MessagesNotAllowedInEmptyTopicError,
     StreamDoesNotExistError,
     StreamWildcardMentionNotAllowedError,
     StreamWithIDDoesNotExistError,
-    TopicsNotAllowedError,
     TopicWildcardMentionNotAllowedError,
 )
 from zerver.lib.idempotency import run_idempotently
@@ -81,6 +79,7 @@ from zerver.lib.streams import (
     access_stream_for_send_message,
     channel_events_topic_name,
     check_for_can_create_topic_group_violation,
+    check_topic_allowed_by_topics_policy,
     ensure_stream,
     get_stream_topics_policy,
     notify_stream_is_recently_active_update,
@@ -136,7 +135,6 @@ from zerver.models.recipients import (
 )
 from zerver.models.scheduled_jobs import NotificationTriggers
 from zerver.models.streams import (
-    StreamTopicsPolicyEnum,
     get_realm_stream,
     get_stream_by_id_in_realm,
 )
@@ -2092,12 +2090,14 @@ def check_message(
         )
 
         topics_policy = get_stream_topics_policy(realm, stream)
-        empty_topic_display_name = get_topic_display_name("", sender.default_language)
-        if topics_policy == StreamTopicsPolicyEnum.disable_empty_topic.value and topic_name == "":
-            raise MessagesNotAllowedInEmptyTopicError(empty_topic_display_name)
-
-        if topics_policy == StreamTopicsPolicyEnum.empty_topic_only.value and topic_name != "":
-            raise TopicsNotAllowedError(empty_topic_display_name)
+        check_topic_allowed_by_topics_policy(
+            topics_policy,
+            topic_name,
+            empty_topic_display_name=get_topic_display_name("", sender.default_language),
+            legacy_no_topic_is_empty=False,
+            reject_empty_only_if_topic_or_channel_changed=False,
+            topic_or_channel_changed=False,
+        )
 
     elif addressee.is_private():
         recipient_users = addressee.user_profiles()

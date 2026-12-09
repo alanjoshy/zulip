@@ -17,8 +17,10 @@ from zerver.lib.exceptions import (
     ChannelExistsError,
     IncompatibleParametersError,
     JsonableError,
+    MessagesNotAllowedInEmptyTopicError,
     MissingAuthenticationError,
     OrganizationOwnerRequiredError,
+    TopicsNotAllowedError,
 )
 from zerver.lib.internal_event_types import InternalStreamCreateEvent, InternalStreamDeleteEvent
 from zerver.lib.partial import partial
@@ -134,6 +136,27 @@ def get_stream_topics_policy(realm: Realm, stream: Stream) -> int:
     if stream.topics_policy == StreamTopicsPolicyEnum.inherit.value:
         return realm.topics_policy
     return stream.topics_policy
+
+
+def check_topic_allowed_by_topics_policy(
+    topics_policy: int,
+    topic_name: str,
+    *,
+    empty_topic_display_name: str,
+    # send has already renamed (no topic) to "" and edit still sees that name
+    legacy_no_topic_is_empty: bool,
+    # edit rejects an empty topic only when the topic or channel changed
+    reject_empty_only_if_topic_or_channel_changed: bool,
+    topic_or_channel_changed: bool,
+) -> None:
+    topic_is_empty = topic_name == "" or (legacy_no_topic_is_empty and topic_name == "(no topic)")
+
+    if topic_is_empty and topics_policy == StreamTopicsPolicyEnum.disable_empty_topic.value:
+        if not reject_empty_only_if_topic_or_channel_changed or topic_or_channel_changed:
+            raise MessagesNotAllowedInEmptyTopicError(empty_topic_display_name)
+
+    if not topic_is_empty and topics_policy == StreamTopicsPolicyEnum.empty_topic_only.value:
+        raise TopicsNotAllowedError(empty_topic_display_name)
 
 
 def validate_topics_policy(

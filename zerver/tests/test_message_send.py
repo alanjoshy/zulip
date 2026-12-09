@@ -58,7 +58,7 @@ from zerver.lib.message import get_raw_unread_data, get_recent_private_conversat
 from zerver.lib.message_cache import MessageDict
 from zerver.lib.per_request_cache import flush_per_request_caches
 from zerver.lib.stream_subscription import create_stream_subscription
-from zerver.lib.streams import create_stream_if_needed
+from zerver.lib.streams import check_topic_allowed_by_topics_policy, create_stream_if_needed
 from zerver.lib.test_classes import ZulipTestCase
 from zerver.lib.test_helpers import (
     get_user_messages,
@@ -4469,3 +4469,90 @@ class SendToStrTest(ZulipTestCase):
             intentionally_undocumented=True,
         )
         self.assert_json_success(result)
+
+
+class CheckTopicAllowedByTopicsPolicyTest(ZulipTestCase):
+    def check(
+        self,
+        topics_policy: int,
+        topic_name: str,
+        *,
+        legacy_no_topic_is_empty: bool,
+        reject_empty_only_if_changed: bool,
+        topic_or_channel_changed: bool,
+    ) -> None:
+        check_topic_allowed_by_topics_policy(
+            topics_policy,
+            topic_name,
+            empty_topic_display_name="general chat",
+            legacy_no_topic_is_empty=legacy_no_topic_is_empty,
+            reject_empty_only_if_topic_or_channel_changed=reject_empty_only_if_changed,
+            topic_or_channel_changed=topic_or_channel_changed,
+        )
+
+    def test_send_rejects_empty_topic_when_disabled(self) -> None:
+        with self.assertRaises(MessagesNotAllowedInEmptyTopicError):
+            self.check(
+                StreamTopicsPolicyEnum.disable_empty_topic.value,
+                "",
+                legacy_no_topic_is_empty=False,
+                reject_empty_only_if_changed=False,
+                topic_or_channel_changed=False,
+            )
+
+    def test_send_allows_named_topic_when_empty_topic_is_disabled(self) -> None:
+        self.check(
+            StreamTopicsPolicyEnum.disable_empty_topic.value,
+            "hello",
+            legacy_no_topic_is_empty=False,
+            reject_empty_only_if_changed=False,
+            topic_or_channel_changed=False,
+        )
+
+    def test_send_rejects_named_topic_when_only_empty_topic_is_allowed(self) -> None:
+        with self.assertRaises(TopicsNotAllowedError):
+            self.check(
+                StreamTopicsPolicyEnum.empty_topic_only.value,
+                "hello",
+                legacy_no_topic_is_empty=False,
+                reject_empty_only_if_changed=False,
+                topic_or_channel_changed=False,
+            )
+
+    def test_send_allows_empty_topic_when_only_empty_topic_is_allowed(self) -> None:
+        self.check(
+            StreamTopicsPolicyEnum.empty_topic_only.value,
+            "",
+            legacy_no_topic_is_empty=False,
+            reject_empty_only_if_changed=False,
+            topic_or_channel_changed=False,
+        )
+
+    def test_edit_treats_legacy_no_topic_as_empty_when_topic_changes(self) -> None:
+        with self.assertRaises(MessagesNotAllowedInEmptyTopicError):
+            self.check(
+                StreamTopicsPolicyEnum.disable_empty_topic.value,
+                "(no topic)",
+                legacy_no_topic_is_empty=True,
+                reject_empty_only_if_changed=True,
+                topic_or_channel_changed=True,
+            )
+
+    def test_edit_allows_content_only_edit_of_existing_empty_topic(self) -> None:
+        self.check(
+            StreamTopicsPolicyEnum.disable_empty_topic.value,
+            "(no topic)",
+            legacy_no_topic_is_empty=True,
+            reject_empty_only_if_changed=True,
+            topic_or_channel_changed=False,
+        )
+
+    def test_edit_rejects_named_topic_even_when_topic_did_not_change(self) -> None:
+        with self.assertRaises(TopicsNotAllowedError):
+            self.check(
+                StreamTopicsPolicyEnum.empty_topic_only.value,
+                "hello",
+                legacy_no_topic_is_empty=True,
+                reject_empty_only_if_changed=True,
+                topic_or_channel_changed=False,
+            )
